@@ -258,6 +258,7 @@
   .prog-status:empty { display: none; }
   .confirm-btn[hidden] { display: none; }
   .menu[hidden] { display: none; }
+  .capsule:disabled { opacity: .6; cursor: default; }
   #lock-msg { color: var(--text); font-family: "K2D", "Noto Sans Thai", sans-serif; font-weight: 500; }
   #page-lock .field { width: min(260px, 80vw); }
   @keyframes shake {
@@ -864,6 +865,7 @@
       var studio = document.getElementById("page-studio");
       var role = null;
       var ADMIN_HASH = "525cd19c974a80357121dc551ac177fd04a9131e0e41a5e26b0dcdf5caca849a";
+      var ADMIN_USER_HASH = "9d2fa96d2f8481a4f29e566ac69116c5f2f42161e72ce7603a06d08a20f34c96";
       async function sha256(s) {
         var buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
         return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
@@ -876,6 +878,56 @@
         studio.hidden = !showStudio;
         lock.hidden = showHome || showStudio;
       }
+      // Paste the Firebase "Web API key" here (public value, safe to publish).
+      var FB_API_KEY = "AIzaSyBzznMFoxJzMxaQkVSP8Za3A-n8DYdI0Ow";
+      var lockBtn = document.getElementById("lock-confirm");
+      function emailFor(u) {
+        var bytes = new TextEncoder().encode(u.toLowerCase());
+        var hex = Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+        return "u" + hex + "@users.maika.studio";
+      }
+      async function fbAuth(endpoint, body) {
+        var res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:" + endpoint + "?key=" + encodeURIComponent(FB_API_KEY), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        var j = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          var m = (j.error && j.error.message) || "ERROR";
+          var err = new Error(m);
+          err.code = m.split(" ")[0];
+          throw err;
+        }
+        return j;
+      }
+      // New username -> create account. Existing username -> only the right password gets in.
+      async function userSignInOrUp(u, n, p) {
+        var email = emailFor(u);
+        try {
+          var j = await fbAuth("signUp", { email: email, password: p, returnSecureToken: true });
+          try { await fbAuth("update", { idToken: j.idToken, displayName: n, returnSecureToken: false }); } catch (e) { /* nickname is optional */ }
+          return "ok";
+        } catch (e) {
+          if (e.code === "EMAIL_EXISTS") {
+            try {
+              await fbAuth("signInWithPassword", { email: email, password: p, returnSecureToken: true });
+              return "ok";
+            } catch (e2) {
+              return e2.code === "TOO_MANY_ATTEMPTS_TRY_LATER" ? "many" : "taken";
+            }
+          }
+          if (e.code === "WEAK_PASSWORD") { return "weak"; }
+          if (e.code === "TOO_MANY_ATTEMPTS_TRY_LATER") { return "many"; }
+          return "error";
+        }
+      }
+      var AUTH_MSG = {
+        taken: "ยูเซอร์เนมนี้มีคนใช้แล้ว (ถ้าเป็นของนาย ให้เช็กรหัสผ่านอีกครั้ง)",
+        weak: "รหัสผ่านต้องยาวอย่างน้อย 6 ตัว",
+        many: "ลองบ่อยเกินไป รอสักพักแล้วลองใหม่นะ",
+        error: "ระบบมีปัญหา ลองใหม่อีกครั้งนะ"
+      };
       async function confirmLogin() {
         var u = document.getElementById("lock-username").value.trim();
         var n = document.getElementById("lock-nickname").value.trim();
@@ -883,7 +935,24 @@
         if (!u || !n || !p) { msgEl.textContent = "กรอกให้ครบทั้ง 3 ช่องก่อนนะ"; return; }
         msgEl.textContent = "";
         var isAdmin = false;
-        try { isAdmin = (await sha256(u + "\n" + n + "\n" + p)) === ADMIN_HASH; } catch (err) { isAdmin = false; }
+        var reserved = false;
+        try {
+          isAdmin = (await sha256(u + "\n" + n + "\n" + p)) === ADMIN_HASH;
+          reserved = (await sha256(u.toLowerCase())) === ADMIN_USER_HASH;
+        } catch (err) { isAdmin = false; }
+        if (!isAdmin) {
+          if (reserved) { msgEl.textContent = AUTH_MSG.taken; return; }
+          if ([...u].length < 3) { msgEl.textContent = "ยูเซอร์เนมต้องมีอย่างน้อย 3 ตัวอักษร"; return; }
+          if (new TextEncoder().encode(u).length > 30) { msgEl.textContent = "ยูเซอร์เนมยาวเกินไป (ไม่เกิน 30 ไบต์ ประมาณ 30 ตัวอังกฤษ หรือ 10 ตัวไทย)"; return; }
+          if (p.length < 6) { msgEl.textContent = AUTH_MSG.weak; return; }
+          if (!FB_API_KEY) { msgEl.textContent = "ยังไม่ได้ตั้งค่าระบบบัญชี"; return; }
+          lockBtn.disabled = true;
+          msgEl.textContent = "กำลังตรวจสอบ...";
+          var result = await userSignInOrUp(u, n, p);
+          lockBtn.disabled = false;
+          if (result !== "ok") { msgEl.textContent = AUTH_MSG[result] || AUTH_MSG.error; return; }
+          msgEl.textContent = "";
+        }
         role = isAdmin ? "admin" : "user";
         location.hash = isAdmin ? "#studio" : "#home";
         route();
