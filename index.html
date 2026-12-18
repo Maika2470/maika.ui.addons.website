@@ -345,6 +345,7 @@
           </div>
           <div class="entries" id="entries"></div>
           <p class="file-msg" id="file-msg"></p>
+          <label class="field file-btn"><span>นำเข้าแอดออนที่เคยทำ (.mcaddon)</span><input type="file" id="import-file" accept=".mcaddon,.zip"></label>
           <button class="field confirm-btn" id="btn-confirm" type="button">ยืนยัน</button>
         </div>
       </div>
@@ -851,6 +852,74 @@
         overlay.classList.remove("open");
         overlay.setAttribute("aria-hidden", "true");
       }
+      var importInput = $("import-file");
+      function readJson(zip, path) {
+        var f = zip.file(path);
+        if (!f) { return Promise.resolve(null); }
+        return f.async("string").then(function (t) {
+          try { return JSON.parse(t.replace(/^\uFEFF/, "")); } catch (e) { return null; }
+        });
+      }
+      function fileOf(zip, path) {
+        var f = zip.file(path);
+        if (!f) { return Promise.resolve(null); }
+        return f.async("blob").then(function (b) { return new File([b], path.split("/").pop()); });
+      }
+      function putFile(input, file) {
+        if (!input || !file) { return; }
+        var dt = new DataTransfer();
+        dt.items.add(file);
+        input.files = dt.files;
+        var title = input.parentNode.querySelector("span");
+        if (title) { title.textContent = "\u2713 " + file.name; }
+      }
+      importInput.addEventListener("change", async function () {
+        var file = importInput.files && importInput.files[0];
+        importInput.value = "";
+        if (!file) { return; }
+        if (typeof JSZip === "undefined") { msg.textContent = "โหลดตัวอ่านไฟล์ไม่สำเร็จ ลองรีเฟรชหน้าเว็บนะ"; return; }
+        msg.textContent = "กำลังอ่านไฟล์...";
+        try {
+          var zip = await JSZip.loadAsync(file);
+          var bpPath = Object.keys(zip.files).filter(function (p) { return /_BP\/manifest\.json$/.test(p); })[0];
+          if (!bpPath) { msg.textContent = "ไฟล์นี้ไม่ใช่แอดออนจากเว็บนี้"; return; }
+          var ns = bpPath.replace(/_BP\/manifest\.json$/, "");
+          var bp = ns + "_BP/";
+          var rp = ns + "_RP/";
+          var bpMan = await readJson(zip, bp + "manifest.json");
+          var menu = await readJson(zip, bp + "items/menu.json");
+          var addonName = bpMan && bpMan.header ? bpMan.header.name.replace(/ BP$/, "") : ns;
+          var itemName = menu ? menu["minecraft:item"].components["minecraft:display_name"].value : "";
+          $("addon-name").value = addonName;
+          $("item-name").value = itemName;
+          putFile($("item-icon"), await fileOf(zip, rp + "textures/items/" + ns + "_icon.png"));
+          putFile($("addon-icon"), await fileOf(zip, rp + "pack_icon.png"));
+
+          Array.prototype.forEach.call(entries.querySelectorAll(".entry"), function (e) { e.remove(); });
+          var found = 0;
+          for (var n = 1; n <= 5; n++) {
+            var fj = await readJson(zip, bp + "items/face_" + n + ".json");
+            if (!fj) { break; }
+            found++;
+            var faceName = fj["minecraft:item"].components["minecraft:display_name"].value;
+            addEntry();
+            var entry = entries.lastElementChild;
+            var title = entry.querySelector(".entry-title");
+            title.value = faceName;
+            title.dataset.custom = "1";
+            var inputs = entry.querySelectorAll("input[type=file]");
+            var imgPath = zip.file(rp + "textures/" + ns + "/face_" + n + ".tga") ? rp + "textures/" + ns + "/face_" + n + ".tga" : rp + "textures/" + ns + "/face_" + n + ".png";
+            putFile(inputs[0], await fileOf(zip, rp + "models/entity/" + ns + "_face_" + n + ".geo.json"));
+            putFile(inputs[1], await fileOf(zip, imgPath));
+            putFile(inputs[2], await fileOf(zip, rp + "animations/" + ns + "_face_" + n + ".animation.json"));
+            putFile(inputs[3], await fileOf(zip, rp + "textures/" + ns + "/ui/face_" + n + ".png"));
+          }
+          refresh();
+          msg.textContent = found ? "นำเข้าแล้ว แก้ไขได้เลย แล้วกดยืนยันเพื่อสร้างใหม่" : "ไม่พบสีหน้าในไฟล์นี้";
+        } catch (err) {
+          msg.textContent = "อ่านไฟล์ไม่สำเร็จ ตรวจว่าเป็นไฟล์ .mcaddon ที่สร้างจากเว็บนี้";
+        }
+      });
       confirmBtn.addEventListener("click", start);
       againBtn.addEventListener("click", saveZip);
       closeBtn.addEventListener("click", closeProgress);
