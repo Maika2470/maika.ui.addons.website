@@ -404,6 +404,8 @@
         entry.scrollIntoView({ block: "nearest", behavior: "smooth" });
       }
       plus.addEventListener("click", addEntry);
+      window.__addEntry = addEntry;
+      window.__refresh = refresh;
       entries.addEventListener("click", function (e) {
         var del = e.target.closest(".entry-del");
         if (!del) { return; }
@@ -897,15 +899,15 @@
           putFile($("item-icon"), await fileOf(zip, rp + "textures/items/" + ns + "_icon.png"));
           putFile($("addon-icon"), await fileOf(zip, rp + "pack_icon.png"));
 
-          Array.prototype.forEach.call(entries.querySelectorAll(".entry"), function (e) { e.remove(); });
+          Array.prototype.forEach.call(document.getElementById("entries").querySelectorAll(".entry"), function (e) { e.remove(); });
           var found = 0;
           for (var n = 1; n <= 5; n++) {
             var fj = await readJson(zip, bp + "items/face_" + n + ".json");
             if (!fj) { break; }
             found++;
             var faceName = fj["minecraft:item"].components["minecraft:display_name"].value;
-            addEntry();
-            var entry = entries.lastElementChild;
+            window.__addEntry();
+            var entry = document.getElementById("entries").lastElementChild;
             var title = entry.querySelector(".entry-title");
             title.value = faceName;
             title.dataset.custom = "1";
@@ -916,8 +918,7 @@
             putFile(inputs[2], await fileOf(zip, rp + "animations/" + ns + "_face_" + n + ".animation.json"));
             putFile(inputs[3], await fileOf(zip, rp + "textures/" + ns + "/ui/face_" + n + ".png"));
           }
-          refresh();
-          msg.textContent = found ? "นำเข้าแล้ว แก้ไขได้เลย แล้วกดยืนยันเพื่อสร้างใหม่" : "ไม่พบสีหน้าในไฟล์นี้";
+          window.__refresh(); ? "นำเข้าแล้ว แก้ไขได้เลย แล้วกดยืนยันเพื่อสร้างใหม่" : "ไม่พบสีหน้าในไฟล์นี้";
         } catch (err) {
           msg.textContent = "อ่านไฟล์ไม่สำเร็จ: " + (err && err.message ? err.message : err) + " (ไฟล์: " + file.name + ", " + file.size + " bytes)";
         }
