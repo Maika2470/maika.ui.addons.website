@@ -918,7 +918,8 @@
             putFile(inputs[2], await fileOf(zip, rp + "animations/" + ns + "_face_" + n + ".animation.json"));
             putFile(inputs[3], await fileOf(zip, rp + "textures/" + ns + "/ui/face_" + n + ".png"));
           }
-          window.__refresh(); ? "นำเข้าแล้ว แก้ไขได้เลย แล้วกดยืนยันเพื่อสร้างใหม่" : "ไม่พบสีหน้าในไฟล์นี้";
+          window.__refresh();
+          msg.textContent = found ? "นำเข้าแล้ว แก้ไขได้เลย แล้วกดยืนยันเพื่อสร้างใหม่" : "ไม่พบสีหน้าในไฟล์นี้";
         } catch (err) {
           msg.textContent = "อ่านไฟล์ไม่สำเร็จ: " + (err && err.message ? err.message : err) + " (ไฟล์: " + file.name + ", " + file.size + " bytes)";
         }
