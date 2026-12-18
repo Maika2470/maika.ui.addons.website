@@ -427,7 +427,7 @@
       });
       document.querySelector(".ui-body").addEventListener("change", function (e) {
         var input = e.target;
-        if (!input.matches("input[type=file]") || input.closest(".entry")) { return; }
+        if (!input.matches("input[type=file]") || input.closest(".entry") || input.id === "import-file") { return; }
         var title = input.parentNode.querySelector("span");
         var file = input.files && input.files[0];
         if (!file) { title.textContent = input.dataset.label; return; }
