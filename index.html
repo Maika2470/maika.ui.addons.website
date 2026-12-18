@@ -867,9 +867,11 @@
       }
       function putFile(input, file) {
         if (!input || !file) { return; }
-        var dt = new DataTransfer();
-        dt.items.add(file);
-        input.files = dt.files;
+        try {
+          var dt = new DataTransfer();
+          dt.items.add(file);
+          input.files = dt.files;
+        } catch (e) { /* browser can't attach files; text fields still import */ }
         var title = input.parentNode.querySelector("span");
         if (title) { title.textContent = "\u2713 " + file.name; }
       }
@@ -917,7 +919,7 @@
           refresh();
           msg.textContent = found ? "นำเข้าแล้ว แก้ไขได้เลย แล้วกดยืนยันเพื่อสร้างใหม่" : "ไม่พบสีหน้าในไฟล์นี้";
         } catch (err) {
-          msg.textContent = "อ่านไฟล์ไม่สำเร็จ ตรวจว่าเป็นไฟล์ .mcaddon ที่สร้างจากเว็บนี้";
+          msg.textContent = "อ่านไฟล์ไม่สำเร็จ: " + (err && err.message ? err.message : err) + " (ไฟล์: " + file.name + ", " + file.size + " bytes)";
         }
       });
       confirmBtn.addEventListener("click", start);
