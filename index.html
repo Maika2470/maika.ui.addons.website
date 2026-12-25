@@ -616,39 +616,83 @@
 
       function mainScript(d, ns, ids) {
         var faces = d.faces.map(function (f, i) { return { id: ids[i], name: f.name, icon: f.iconPath }; });
-        return [
+        var head = [
           'import { world, EquipmentSlot, ItemStack } from "@minecraft/server";',
           'import { ActionFormData } from "@minecraft/server-ui";',
           '',
           'const ADDON_NAME = ' + JSON.stringify(d.addonName) + ';',
           'const MENU_ITEM = ' + JSON.stringify(ns + ":menu") + ';',
           'const FACES = ' + JSON.stringify(faces, null, 2) + ';',
-          '',
-          'function openMenu(player) {',
-          '  const form = new ActionFormData().title(ADDON_NAME).body("เลือกสีหน้า");',
-          '  for (const face of FACES) {',
-          '    form.button(face.name, face.icon);',
-          '  }',
-          '  form.button("ถอดสีหน้า");',
-          '  form.show(player).then((res) => {',
-          '    if (res.canceled || res.selection === undefined) return;',
-          '    const equip = player.getComponent("minecraft:equippable");',
-          '    if (!equip) return;',
-          '    if (res.selection < FACES.length) {',
-          '      equip.setEquipment(EquipmentSlot.Head, new ItemStack(FACES[res.selection].id, 1));',
-          '    } else {',
-          '      equip.setEquipment(EquipmentSlot.Head, undefined);',
-          '    }',
-          '  });',
-          '}',
-          '',
-          'world.afterEvents.itemUse.subscribe((ev) => {',
-          '  if (ev.itemStack && ev.itemStack.typeId === MENU_ITEM) {',
-          '    openMenu(ev.source);',
-          '  }',
-          '});',
           ''
         ].join("\n");
+        return head + String.raw`
+const SLOTS = [
+  { key: "Head", label: "หัว" },
+  { key: "Chest", label: "ลำตัว" },
+  { key: "Legs", label: "ขา" },
+  { key: "Feet", label: "เท้า" }
+];
+const P_ON = "ovl_on";
+const P_FACE = "ovl_face";
+const P_SLOT = "ovl_slot";
+const P_PREV = "ovl_prev";
+
+function slotLabel(key) {
+  const s = SLOTS.find((x) => x.key === key);
+  return s ? s.label : "หัว";
+}
+function isOn(p) {
+  const v = p.getDynamicProperty(P_ON);
+  return v === undefined ? true : v;
+}
+function applyFace(p) {
+  const equip = p.getComponent("minecraft:equippable");
+  if (!equip) return;
+  const prev = p.getDynamicProperty(P_PREV);
+  if (prev) equip.setEquipment(EquipmentSlot[prev], undefined);
+  p.setDynamicProperty(P_PREV, undefined);
+  const idx = p.getDynamicProperty(P_FACE);
+  if (!isOn(p) || idx === undefined || idx < 0 || idx >= FACES.length) return;
+  const slot = p.getDynamicProperty(P_SLOT) || "Head";
+  equip.setEquipment(EquipmentSlot[slot], new ItemStack(FACES[idx].id, 1));
+  p.setDynamicProperty(P_PREV, slot);
+}
+function openSlotMenu(p) {
+  const form = new ActionFormData().title(ADDON_NAME).body("เลือกช่องที่ใส่");
+  for (const s of SLOTS) form.button(s.label);
+  form.show(p).then((res) => {
+    if (res.canceled || res.selection === undefined) return;
+    p.setDynamicProperty(P_SLOT, SLOTS[res.selection].key);
+    applyFace(p);
+  });
+}
+function openMenu(p) {
+  const on = isOn(p);
+  const slot = p.getDynamicProperty(P_SLOT) || "Head";
+  const form = new ActionFormData().title(ADDON_NAME).body("เลือกสีหน้า");
+  form.button(on ? "ปิดการใส่ซ้อนทับ" : "เปิดการใส่ซ้อนทับ");
+  form.button("เปลี่ยนช่องที่ใส่ (ตอนนี้: " + slotLabel(slot) + ")");
+  for (const face of FACES) form.button(face.name, face.icon);
+  form.button("ถอดสีหน้า");
+  form.show(p).then((res) => {
+    if (res.canceled || res.selection === undefined) return;
+    const i = res.selection;
+    if (i === 0) { p.setDynamicProperty(P_ON, !on); applyFace(p); return; }
+    if (i === 1) { openSlotMenu(p); return; }
+    const k = i - 2;
+    if (k < FACES.length) {
+      p.setDynamicProperty(P_ON, true);
+      p.setDynamicProperty(P_FACE, k);
+    } else {
+      p.setDynamicProperty(P_FACE, undefined);
+    }
+    applyFace(p);
+  });
+}
+world.afterEvents.itemUse.subscribe((ev) => {
+  if (ev.itemStack && ev.itemStack.typeId === MENU_ITEM) openMenu(ev.source);
+});
+`;
       }
 
       async function build(r) {
