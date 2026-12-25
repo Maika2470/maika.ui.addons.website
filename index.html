@@ -261,6 +261,8 @@
   .capsule:disabled { opacity: .6; cursor: default; }
   #lock-msg { color: var(--text); font-family: "K2D", "Noto Sans Thai", sans-serif; font-weight: 500; }
   #page-lock .field { width: min(260px, 80vw); }
+  .anim-extra { display: flex; flex-direction: column; gap: 10px; }
+  .add-anim { width: 100%; cursor: pointer; font-size: 16px; text-align: center; }
   @keyframes shake {
     0%   { transform: rotate(0deg); }
     25%  { transform: rotate(-6deg); }
@@ -399,6 +401,7 @@
           html += '<label class="field file-btn"><span>' + f.label + '</span><input type="file" data-ext="' + f.ext + '" data-label="' + f.label + '"></label>';
         });
         entry.innerHTML = html;
+        entry.insertAdjacentHTML("beforeend", '<div class="anim-extra"></div><button class="field add-anim" type="button">+ เพิ่มอนิเมชั่น</button>');
         entries.appendChild(entry);
         refresh();
         entry.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -407,6 +410,19 @@
       window.__addEntry = addEntry;
       window.__refresh = refresh;
       entries.addEventListener("click", function (e) {
+        var addA = e.target.closest(".add-anim");
+        if (addA) {
+          var ent = addA.closest(".entry");
+          if (ent.querySelectorAll("input[type=file][data-ext='.json']").length >= 5) {
+            msg.textContent = "ใส่อนิเมชั่นได้สูงสุด 5 ไฟล์ต่อสีหน้า";
+            return;
+          }
+          var row = document.createElement("label");
+          row.className = "field file-btn";
+          row.innerHTML = '<span>เพิ่มอนิเมชั่น ( .json )</span><input type="file" data-ext=".json" data-label="เพิ่มอนิเมชั่น ( .json )">';
+          ent.querySelector(".anim-extra").appendChild(row);
+          return;
+        }
         var del = e.target.closest(".entry-del");
         if (!del) { return; }
         if (!del.classList.contains("confirm")) {
@@ -603,7 +619,9 @@
           if (!files[".geo.json"] || !files[".png,.tga"]) {
             return { error: "\u201C" + name + "\u201D ยังขาด model หรือรูปภาพ" };
           }
-          faces.push({ name: name, model: files[".geo.json"], image: files[".png,.tga"], anim: files[".json"], btn: files[".png"] });
+          var anims = [];
+          Array.prototype.forEach.call(nodes[i].querySelectorAll("input[type=file][data-ext='.json']"), function (inp) { if (inp.files && inp.files[0]) { anims.push(inp.files[0]); } });
+          faces.push({ name: name, model: files[".geo.json"], image: files[".png,.tga"], anims: anims, btn: files[".png"] });
         }
         return {
           addonName: addonName,
@@ -724,9 +742,15 @@ world.afterEvents.itemUse.subscribe((ev) => {
           try { tex = await f.image.arrayBuffer(); }
           catch (e) { throw new Error("อ่านรูปภาพของ \u201C" + f.name + "\u201D ไม่ได้"); }
           tick();
-          if (f.anim) {
-            try { anim = convertAnim(await f.anim.text(), ns, n); }
-            catch (e) { throw new Error("อ่านไฟล์อนิเมชั่นของ \u201C" + f.name + "\u201D ไม่ได้"); }
+          var animFiles = f.anims || [];
+          var animIds = [];
+          for (var k = 0; k < animFiles.length; k++) {
+            var a;
+            try { a = convertAnim(await animFiles[k].text(), ns, n + "_" + (k + 1)); }
+            catch (err) { throw new Error("อ่านไฟล์อนิเมชั่นของ \u201C" + f.name + "\u201D ไม่ได้"); }
+            var aPath = k === 0 ? ns + "_face_" + n : ns + "_face_" + n + "_" + (k + 1);
+            put(rp + "animations/" + aPath + ".animation.json", a.json);
+            animIds.push(a.id);
           }
           tick();
           var btnTex = null;
@@ -754,10 +778,11 @@ world.afterEvents.itemUse.subscribe((ev) => {
             geometry: { "default": geo.id },
             render_controllers: ["controller.render.item_default"]
           };
-          if (anim) {
-            put(rp + "animations/" + ns + "_face_" + n + ".animation.json", anim.json);
-            desc.animations = { face: anim.id };
-            desc.scripts = { animate: ["face"] };
+          if (animIds.length) {
+            var animMap = {};
+            animIds.forEach(function (id, idx) { animMap["a" + idx] = id; });
+            desc.animations = animMap;
+            desc.scripts = { animate: Object.keys(animMap) };
           }
           put(rp + "attachables/" + ns + "_face_" + n + ".attachable.json",
             { format_version: "1.10.0", "minecraft:attachable": { description: desc } });
@@ -959,7 +984,18 @@ world.afterEvents.itemUse.subscribe((ev) => {
             var imgPath = zip.file(rp + "textures/" + ns + "/face_" + n + ".tga") ? rp + "textures/" + ns + "/face_" + n + ".tga" : rp + "textures/" + ns + "/face_" + n + ".png";
             putFile(inputs[0], await fileOf(zip, rp + "models/entity/" + ns + "_face_" + n + ".geo.json"));
             putFile(inputs[1], await fileOf(zip, imgPath));
-            putFile(inputs[2], await fileOf(zip, rp + "animations/" + ns + "_face_" + n + ".animation.json"));
+            var animTargets = [];
+            var animNames = [ns + "_face_" + n, ns + "_face_" + n + "_2", ns + "_face_" + n + "_3", ns + "_face_" + n + "_4", ns + "_face_" + n + "_5"];
+            for (var q = 0; q < animNames.length; q++) {
+              var af = await fileOf(zip, rp + "animations/" + animNames[q] + ".animation.json");
+              if (af) { animTargets.push(af); }
+            }
+            if (animTargets[0]) { putFile(inputs[2], animTargets[0]); }
+            for (var r2 = 1; r2 < animTargets.length; r2++) {
+              entry.querySelector(".add-anim").click();
+              var rows = entry.querySelectorAll(".anim-extra input[type=file]");
+              putFile(rows[rows.length - 1], animTargets[r2]);
+            }
             putFile(inputs[3], await fileOf(zip, rp + "textures/" + ns + "/ui/face_" + n + ".png"));
           }
           window.__refresh();
