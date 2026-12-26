@@ -633,9 +633,9 @@
       }
 
       function mainScript(d, ns, ids) {
-        var faces = d.faces.map(function (f, i) { return { id: ids[i], name: f.name, icon: f.iconPath }; });
+        var faces = d.faces.map(function (f, i) { return { id: ids[i], holder: ids[i] + "_h", name: f.name, icon: f.iconPath }; });
         var head = [
-          'import { world, EquipmentSlot, ItemStack } from "@minecraft/server";',
+          'import { world, system } from "@minecraft/server";',
           'import { ActionFormData } from "@minecraft/server-ui";',
           '',
           'const ADDON_NAME = ' + JSON.stringify(d.addonName) + ';',
@@ -644,71 +644,87 @@
           ''
         ].join("\n");
         return head + String.raw`
-const SLOTS = [
-  { key: "Head", label: "หัว" },
-  { key: "Chest", label: "ลำตัว" },
-  { key: "Legs", label: "ขา" },
-  { key: "Feet", label: "เท้า" }
-];
 const P_ON = "ovl_on";
 const P_FACE = "ovl_face";
-const P_SLOT = "ovl_slot";
-const P_PREV = "ovl_prev";
+const DIMS = ["overworld", "nether", "the_end"];
+const holders = new Map();
 
-function slotLabel(key) {
-  const s = SLOTS.find((x) => x.key === key);
-  return s ? s.label : "หัว";
-}
 function isOn(p) {
   const v = p.getDynamicProperty(P_ON);
   return v === undefined ? true : v;
 }
-function applyFace(p) {
-  const equip = p.getComponent("minecraft:equippable");
-  if (!equip) return;
-  const prev = p.getDynamicProperty(P_PREV);
-  if (prev) equip.setEquipment(EquipmentSlot[prev], undefined);
-  p.setDynamicProperty(P_PREV, undefined);
+function tagOf(p) {
+  return "face_owner_" + p.id;
+}
+function clearHolder(id) {
+  const e = holders.get(id);
+  if (e) {
+    try { if (e.isValid) e.remove(); } catch (_) {}
+    holders.delete(id);
+  }
+}
+function purgeOld(p) {
+  for (const d of DIMS) {
+    try {
+      for (const e of world.getDimension(d).getEntities({ tags: [tagOf(p)] })) e.remove();
+    } catch (_) {}
+  }
+}
+function refreshHolder(p) {
+  clearHolder(p.id);
+  purgeOld(p);
   const idx = p.getDynamicProperty(P_FACE);
   if (!isOn(p) || idx === undefined || idx < 0 || idx >= FACES.length) return;
-  const slot = p.getDynamicProperty(P_SLOT) || "Head";
-  equip.setEquipment(EquipmentSlot[slot], new ItemStack(FACES[idx].id, 1));
-  p.setDynamicProperty(P_PREV, slot);
+  try {
+    const e = p.dimension.spawnEntity(FACES[idx].holder, p.location);
+    e.addTag(tagOf(p));
+    holders.set(p.id, e);
+  } catch (_) {}
 }
-function openSlotMenu(p) {
-  const form = new ActionFormData().title(ADDON_NAME).body("เลือกช่องที่ใส่");
-  for (const s of SLOTS) form.button(s.label);
-  form.show(p).then((res) => {
-    if (res.canceled || res.selection === undefined) return;
-    p.setDynamicProperty(P_SLOT, SLOTS[res.selection].key);
-    applyFace(p);
-  });
+function follow() {
+  for (const p of world.getAllPlayers()) {
+    const e = holders.get(p.id);
+    if (!e) continue;
+    if (!e.isValid) { holders.delete(p.id); continue; }
+    const l = p.location;
+    const r = p.getRotation();
+    try {
+      e.teleport({ x: l.x, y: l.y + 1.6, z: l.z }, { dimension: p.dimension, rotation: { x: 0, y: r.y } });
+    } catch (_) {}
+  }
 }
 function openMenu(p) {
   const on = isOn(p);
-  const slot = p.getDynamicProperty(P_SLOT) || "Head";
   const form = new ActionFormData().title(ADDON_NAME).body("เลือกสีหน้า");
   form.button(on ? "ปิดการใส่ซ้อนทับ" : "เปิดการใส่ซ้อนทับ");
-  form.button("เปลี่ยนช่องที่ใส่ (ตอนนี้: " + slotLabel(slot) + ")");
   for (const face of FACES) form.button(face.name, face.icon);
   form.button("ถอดสีหน้า");
   form.show(p).then((res) => {
     if (res.canceled || res.selection === undefined) return;
     const i = res.selection;
-    if (i === 0) { p.setDynamicProperty(P_ON, !on); applyFace(p); return; }
-    if (i === 1) { openSlotMenu(p); return; }
-    const k = i - 2;
-    if (k < FACES.length) {
-      p.setDynamicProperty(P_ON, true);
-      p.setDynamicProperty(P_FACE, k);
+    if (i === 0) {
+      p.setDynamicProperty(P_ON, !on);
     } else {
-      p.setDynamicProperty(P_FACE, undefined);
+      const k = i - 1;
+      if (k < FACES.length) {
+        p.setDynamicProperty(P_ON, true);
+        p.setDynamicProperty(P_FACE, k);
+      } else {
+        p.setDynamicProperty(P_FACE, undefined);
+      }
     }
-    applyFace(p);
+    refreshHolder(p);
   });
 }
+system.runInterval(follow, 1);
 world.afterEvents.itemUse.subscribe((ev) => {
   if (ev.itemStack && ev.itemStack.typeId === MENU_ITEM) openMenu(ev.source);
+});
+world.afterEvents.playerSpawn.subscribe((ev) => {
+  refreshHolder(ev.player);
+});
+world.afterEvents.playerLeave.subscribe((ev) => {
+  clearHolder(ev.playerId);
 });
 `;
       }
@@ -784,8 +800,30 @@ world.afterEvents.itemUse.subscribe((ev) => {
             desc.animations = animMap;
             desc.scripts = { animate: Object.keys(animMap) };
           }
-          put(rp + "attachables/" + ns + "_face_" + n + ".attachable.json",
-            { format_version: "1.10.0", "minecraft:attachable": { description: desc } });
+          var cd = {
+            identifier: ns + ":face_" + n + "_h",
+            materials: { "default": "entity_alphatest" },
+            textures: { "default": "textures/" + ns + "/face_" + n },
+            geometry: { "default": geo.id },
+            render_controllers: ["controller.render.default"]
+          };
+          if (desc.animations) { cd.animations = desc.animations; cd.scripts = desc.scripts; }
+          put(rp + "entities/face_" + n + "_h.entity.json", { format_version: "1.10.0", "minecraft:client_entity": { description: cd } });
+          put(bp + "entities/face_" + n + "_h.json", {
+            format_version: "1.20.0",
+            "minecraft:entity": {
+              description: { identifier: ns + ":face_" + n + "_h", is_spawnable: false, is_summonable: true },
+              components: {
+                "minecraft:type_family": { family: ["face_holder"] },
+                "minecraft:collision_box": { width: 0.01, height: 0.01 },
+                "minecraft:physics": { has_gravity: false, has_collision: false },
+                "minecraft:pushable": { is_pushable: false, is_pushable_by_piston: false },
+                "minecraft:knockback_resistance": { value: 1 },
+                "minecraft:persistent": {},
+                "minecraft:damage_sensor": { triggers: { cause: "all", deals_damage: false } }
+              }
+            }
+          });
           put(bp + "items/face_" + n + ".json", {
             format_version: "1.21.0",
             "minecraft:item": {
@@ -793,8 +831,7 @@ world.afterEvents.itemUse.subscribe((ev) => {
               components: {
                 "minecraft:display_name": { value: f.name },
                 "minecraft:icon": { textures: { "default": ns + "_icon" } },
-                "minecraft:max_stack_size": 1,
-                "minecraft:wearable": { slot: "slot.armor.head" }
+                "minecraft:max_stack_size": 1
               }
             }
           });
